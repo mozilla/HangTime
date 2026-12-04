@@ -45,6 +45,7 @@ import {
   releaseMarkersForDates,
   type ReleaseColumnMarker,
 } from "@/data/releases";
+import { useFirefoxTrains } from "@/queries/hooks";
 import { ChartRangeControls, useChartRange, useDragZoom } from "./ChartRange";
 import { useDailyChartWidth } from "./chartWidth";
 import {
@@ -227,6 +228,7 @@ export function TimeseriesChart({ index, signature, endDate }: TimeseriesChartPr
   const [metric, setMetric] = useState<Metric>("ms");
   const [showAll, setShowAll] = useState(false);
   const [showReleases, setShowReleases] = useState(false);
+  const { data: firefoxTrains } = useFirefoxTrains(showReleases);
   // A build that is absent from the history must not fall back to future dates.
   const availableDays = index?.dates.filter(date => date <= endDate).length ?? 0;
   const { range, setRange, reset } = useChartRange(availableDays, 30);
@@ -383,7 +385,7 @@ export function TimeseriesChart({ index, signature, endDate }: TimeseriesChartPr
 
   // Firefox releases that fall inside the visible window, drawn as dashed
   // vertical markers by releaseMarkersPlugin.
-  const releaseMarkers = showReleases ? releaseMarkersForDates(dates) : [];
+  const releaseMarkers = showReleases ? releaseMarkersForDates(dates, firefoxTrains) : [];
   const markerByIndex = new Map(releaseMarkers.map((m) => [m.index, m]));
 
   const options: ChartOptions<"bar"> = {
@@ -514,7 +516,7 @@ export function TimeseriesChart({ index, signature, endDate }: TimeseriesChartPr
               split into its biggest stacks (the rest are summed as{" "}
               <em>Other</em>). Untracked stacks are excluded, so this can be a partial
               view of the bug. Tick <em>Fx releases</em> to mark
-              the Firefox train milestones (<code>Fx NN</code>) as vertical
+              milestones from Mozilla’s Firefox Trains calendar (<code>Fx NN</code>) as vertical
               lines, so a spike or a new hang can be lined up against a release:{" "}
               <em style={{ color: "var(--orange)" }}>orange = Release</em>,{" "}
               <em style={{ color: "var(--blue)" }}>blue = Beta</em>,{" "}
