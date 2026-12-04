@@ -21,6 +21,7 @@ import {
 import { fetchProfile, type DateSpec, type ThreadKind } from "@/data/dataSource";
 import { fetchBugs, type BugMap } from "@/data/bugs";
 import { fetchComponents, type ProductComponents } from "@/data/components";
+import { fetchFirefoxTrains } from "@/data/releases";
 import { fetchTimeseries, type TimeseriesIndex } from "@/data/timeseries";
 import { fetchSourceResolver, type SourceResolver } from "@/data/sourceLinks";
 import {
@@ -57,6 +58,15 @@ export function useComponents(): UseQueryResult<ProductComponents[]> {
     queryFn: fetchComponents,
     staleTime: BUGS_STALE_MS,
     retry: 1,
+  });
+}
+
+export function useFirefoxTrains(enabled: boolean) {
+  return useQuery({
+    queryKey: ["firefox-trains"],
+    queryFn: fetchFirefoxTrains,
+    enabled,
+    staleTime: 60 * 60 * 1000,
   });
 }
 

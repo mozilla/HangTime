@@ -4,30 +4,28 @@
  * or the day a version reaches Beta or Nightly, is a common cause of a
  * regression or a fresh signature showing up).
  *
- * Source: https://whattrainisitnow.com/calendar/ (Firefox rapid release, ~4-week
- * cadence, with the usual longer cycle across the December holidays). This is a
- * static snapshot taken 2026-09-01; refresh it from that calendar as the
- * schedule advances (155 onwards moved off the four-week cadence).
+ * The overlay reads Mozilla's Firefox Trains calendar when enabled. The
+ * embedded dates, from the calendar, release notes, and Mozilla's channel
+ * meeting, are available while the request loads or if it fails.
  * Dates are "YYYYMMDD" to match the artifact's build-date strings.
  *
  * Each train exposes the three calendar milestones the site shows: the day it
- * enters Nightly, the day it enters Beta, and its release (GA) day. On any given
- * merge day version N ships, N+1 goes to Beta, and N+2 opens on Nightly, so a
- * single day on the chart can carry all three.
+ * enters Nightly, the day it enters Beta, and its release (GA) day. Dates for
+ * active trains may be partial. Nearby milestones can share a chart marker.
  */
 
 export interface FirefoxTrain {
   /** Major version number, e.g. "150". */
   version: string;
   /** Day this version opened on Nightly ("YYYYMMDD"). */
-  nightly: string;
+  nightly?: string;
   /** Day this version entered Beta ("YYYYMMDD"). */
-  beta: string;
+  beta?: string;
   /** Release (GA) day ("YYYYMMDD"). */
-  release: string;
+  release?: string;
 }
 
-export const FIREFOX_TRAINS: FirefoxTrain[] = [
+const FIREFOX_TRAINS: FirefoxTrain[] = [
   { version: "135", nightly: "20241126", beta: "20250107", release: "20250204" },
   { version: "136", nightly: "20250107", beta: "20250204", release: "20250304" },
   { version: "137", nightly: "20250204", beta: "20250304", release: "20250401" },
@@ -52,9 +50,62 @@ export const FIREFOX_TRAINS: FirefoxTrain[] = [
   { version: "156", nightly: "20260816", beta: "20260827", release: "20260915" },
   { version: "157", nightly: "20260827", beta: "20260910", release: "20260929" },
   { version: "158", nightly: "20260910", beta: "20260924", release: "20261013" },
+  { version: "159", nightly: "20260924", beta: "20261012", release: "20261027" },
+  { version: "160", nightly: "20261008", beta: "20261026", release: "20261110" },
+  { version: "161", nightly: "20261022", beta: "20261109", release: "20261124" },
+  { version: "162", nightly: "20261105", beta: "20261123", release: "20261208" },
+  { version: "163", nightly: "20261119", beta: "20261207" },
+  { version: "164", nightly: "20261203" },
 ];
 
 export type ReleasePhase = "release" | "beta" | "nightly";
+
+const CALENDAR_FIELDS = {
+  nightly: "nightly_start",
+  beta: "beta_start",
+  release: "release_date",
+} as const;
+
+function calendarDate(value: unknown): string | undefined {
+  if (typeof value !== "string") return;
+  const date = value.match(/^\d{4}-\d{2}-\d{2}(?=$|[ T])/)?.[0];
+  if (!date) return;
+  const utc = new Date(`${date}T00:00:00Z`);
+  if (Number.isFinite(utc.getTime()) && utc.toISOString().startsWith(date)) {
+    return date.replaceAll("-", "");
+  }
+}
+
+export async function fetchFirefoxTrains(): Promise<FirefoxTrain[]> {
+  // The `from` parameter retains past trains and includes upcoming schedules.
+  const url = `https://whattrainisitnow.com/api/firefox/calendar/future/?from=${FIREFOX_TRAINS[0].version}`;
+  const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
+  if (!response.ok) throw new Error(`Firefox release calendar returned HTTP ${response.status}`);
+  const payload: unknown = await response.json();
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error("Invalid Firefox release calendar");
+  }
+
+  const trains = new Map(FIREFOX_TRAINS.map((train) => [train.version, train]));
+  let hasMilestones = false;
+  for (const [key, value] of Object.entries(payload)) {
+    const version = key.match(/^([1-9]\d*)\.0$/)?.[1];
+    if (!version || !value || typeof value !== "object") continue;
+
+    const row = value as Record<string, unknown>;
+    const train: FirefoxTrain = { ...trains.get(version), version };
+    for (const phase of Object.keys(CALENDAR_FIELDS) as ReleasePhase[]) {
+      const date = calendarDate(row[CALENDAR_FIELDS[phase]]);
+      if (date) {
+        train[phase] = date;
+        hasMilestones = true;
+      }
+    }
+    if (train.nightly || train.beta || train.release) trains.set(version, train);
+  }
+  if (!hasMilestones) throw new Error("Firefox release calendar contained no milestones");
+  return [...trains.values()];
+}
 
 /** Display metadata per phase; `rank` orders stacked labels (release first). */
 export const PHASE_META: Record<
@@ -89,7 +140,10 @@ export interface ReleaseColumnMarker {
  * milestone landing between two sample days snaps to the first sample on or
  * after it. Milestones outside the window are dropped.
  */
-export function releaseMarkersForDates(dates: string[]): ReleaseColumnMarker[] {
+export function releaseMarkersForDates(
+  dates: string[],
+  trains: FirefoxTrain[] = FIREFOX_TRAINS,
+): ReleaseColumnMarker[] {
   if (dates.length === 0) {
     return [];
   }
@@ -104,7 +158,8 @@ export function releaseMarkersForDates(dates: string[]): ReleaseColumnMarker[] {
   };
 
   const byIndex = new Map<number, ReleaseColumnMarker>();
-  const add = (version: string, phase: ReleasePhase, date: string) => {
+  const add = (version: string, phase: ReleasePhase, date?: string) => {
+    if (!date) return;
     const index = snap(date);
     if (index == null) {
       return;
@@ -117,17 +172,14 @@ export function releaseMarkersForDates(dates: string[]): ReleaseColumnMarker[] {
     marker.events.push({ version, phase });
   };
 
-  for (const train of FIREFOX_TRAINS) {
+  for (const train of trains) {
     add(train.version, "nightly", train.nightly);
     add(train.version, "beta", train.beta);
     add(train.version, "release", train.release);
   }
 
-  // Rapid release lands a version's Release, the next's Beta, and the one
-  // after's Nightly on the same merge day (the calendar's 1-day offsets are
-  // just Nightly opening vs Beta the following day). Coalesce milestones within
-  // a couple of columns into one marker so the day draws as a single line with
-  // stacked labels rather than overlapping near-adjacent lines.
+  // Several trains can have nearby milestones. Coalesce close columns so the
+  // chart draws a single line with stacked labels for those milestones.
   const MERGE_GAP = 2;
   const sorted = [...byIndex.values()].sort((a, b) => a.index - b.index);
   const merged: ReleaseColumnMarker[] = [];
